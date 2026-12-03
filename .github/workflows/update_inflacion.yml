@@ -2,7 +2,7 @@ name: "Actualizar datos de inflación"
 
 on:
   schedule:
-    - cron: "0 15 3,5,7,10 * *"
+    - cron: "17 15 3,5,7,10 * *"
   workflow_dispatch:
 
 permissions:
@@ -42,4 +42,24 @@ jobs:
           else
             git commit -m "datos: IPC $(date -u +%Y-%m-%d)"
             git push
+          fi
+
+      # GitHub apaga sola la tarea programada de un repo público tras 60 días sin
+      # commits (le pasó a Nuestro Mundo en Datos el 1-nov-2026). Si la fuente no
+      # publica nada por dos meses, este latido deja un commit mínimo a los 40 días.
+      - name: Latido (que GitHub no apague la tarea)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ultimo=$(gh api "repos/${GITHUB_REPOSITORY}/commits?per_page=1" --jq '.[0].commit.committer.date')
+          dias=$(( ( $(date +%s) - $(date -d "$ultimo" +%s) ) / 86400 ))
+          echo "último commit hace ${dias} días"
+          if [ "$dias" -ge 40 ]; then
+            sha=$(gh api "repos/${GITHUB_REPOSITORY}/contents/.latido" --jq .sha 2>/dev/null || true)
+            gh api -X PUT "repos/${GITHUB_REPOSITORY}/contents/.latido" \
+              -f message="latido: la tarea programada sigue activa [skip ci]" \
+              -f content="$(date -u +%Y-%m-%dT%H:%MZ | base64)" \
+              ${sha:+-f sha="$sha"} > /dev/null
+            echo "::notice::Latido: ${dias} días sin commits; se dejó uno para que GitHub no apague la tarea."
           fi
