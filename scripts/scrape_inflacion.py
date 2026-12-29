@@ -993,6 +993,32 @@ def procesar_cepalstat_regional() -> dict:
 
 # ── Principal ────────────────────────────────────────────────────────────────
 
+def guardar_cepal(archivo: str, datos: dict) -> None:
+    """La serie no encoge: si la CEPAL devuelve menos meses o países que los publicados, queda lo publicado."""
+    ruta = DATA_DIR / archivo
+    previo = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {}
+    cortas = [k for k, filas in previo.items() if len(datos.get(k, [])) < len(filas)]
+    if cortas:
+        raise ValueError(f"la CEPAL devolvió menos meses que los publicados en {cortas}; queda lo publicado")
+    ruta.write_text(json.dumps(datos, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+
+def avisar_atrasos() -> bool:
+    """La CEPAL publica unas semanas después que el INE: un mes de atraso es normal; dos o más, no."""
+    def mes(filas: list) -> int:
+        return max((int(x["fecha"][:4]) * 12 + int(x["fecha"][5:7]) for x in filas), default=0)
+
+    def leer(archivo: str) -> dict:
+        return json.loads((DATA_DIR / archivo).read_text(encoding="utf-8"))
+
+    ine = mes(leer("ipc_general.json")["indice"])
+    atrasadas = [f"{serie} ({archivo})" for archivo in ("ipc_transables.json", "ipc_regional.json")
+                 for serie, filas in leer(archivo).items() if ine - mes(filas) >= 2]
+    if atrasadas:
+        print(f"::error::series de la CEPAL dos meses o más detrás del INE: {', '.join(atrasadas)}")
+    return bool(atrasadas)
+
+
 def main() -> None:
     import warnings
     warnings.filterwarnings("ignore", message="Unverified HTTPS")
@@ -1132,16 +1158,14 @@ def main() -> None:
     print("\nDescargando datos CEPALSTAT...")
     try:
         transables = procesar_cepalstat_transables()
-        out_path = DATA_DIR / "ipc_transables.json"
-        out_path.write_text(json.dumps(transables, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        guardar_cepal("ipc_transables.json", transables)
         print(f"  [OK] ipc_transables.json - T: {len(transables['transables'])}, NT: {len(transables['no_transables'])}")
     except Exception as e:
         print(f"  [ERROR] transables: {e}", file=sys.stderr, flush=True)
 
     try:
         regional = procesar_cepalstat_regional()
-        out_path = DATA_DIR / "ipc_regional.json"
-        out_path.write_text(json.dumps(regional, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        guardar_cepal("ipc_regional.json", regional)
         print(f"  [OK] ipc_regional.json - {len(regional)} países")
     except Exception as e:
         print(f"  [ERROR] regional: {e}", file=sys.stderr, flush=True)
@@ -1160,6 +1184,8 @@ def main() -> None:
     meta_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"\n[OK] metadata.json")
     print("Proceso completado!")
+    if avisar_atrasos():
+        sys.exit(1)
 
 
 def main_cepalstat_only() -> None:
@@ -1167,15 +1193,13 @@ def main_cepalstat_only() -> None:
     print("Descargando solo datos CEPALSTAT...")
     try:
         transables = procesar_cepalstat_transables()
-        out_path = DATA_DIR / "ipc_transables.json"
-        out_path.write_text(json.dumps(transables, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        guardar_cepal("ipc_transables.json", transables)
         print(f"  [OK] ipc_transables.json - T: {len(transables['transables'])}, NT: {len(transables['no_transables'])}")
     except Exception as e:
         print(f"  [ERROR] transables: {e}", file=sys.stderr, flush=True)
     try:
         regional = procesar_cepalstat_regional()
-        out_path = DATA_DIR / "ipc_regional.json"
-        out_path.write_text(json.dumps(regional, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        guardar_cepal("ipc_regional.json", regional)
         print(f"  [OK] ipc_regional.json - {len(regional)} países")
     except Exception as e:
         print(f"  [ERROR] regional: {e}", file=sys.stderr, flush=True)
